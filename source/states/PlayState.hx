@@ -257,6 +257,8 @@ class PlayState extends FlxState {
 	}
 
 	function resyncGame() {
+		trace('resyncing gameplay..');
+		video?.seek(FlxG.sound.music.time);
 		Conductor.instance.time = FlxG.sound.music.time;
 	}
 

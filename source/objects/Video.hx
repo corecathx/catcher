@@ -10,6 +10,7 @@ import openfl.geom.Rectangle;
 import openfl.utils.ByteArray;
 import sys.io.Process;
 import sys.thread.Deque;
+import sys.thread.Mutex;
 import sys.thread.Thread;
 
 enum VideoSize {
@@ -69,6 +70,8 @@ class Video extends FlxSprite {
 	var bufferAmount:Int;
 
 	var process:Process;
+	var lock:Mutex = new Mutex();
+	var running:Bool = false;
 	var readyFrames:Deque<Bytes>;
 	var freeFrames:Deque<Bytes>;
 	var framesRead:Int = 0;
@@ -157,7 +160,7 @@ class Video extends FlxSprite {
 	override function update(elapsed:Float) {
 		super.update(elapsed);
 
-		if (process == null)
+		if (!running)
 			return;
 
 		if (!loaded) {
@@ -269,6 +272,7 @@ class Video extends FlxSprite {
 		sessionId++;
 		var id:Int = sessionId;
 
+		running = true;
 		stopReading = false;
 		ended = false;
 		framesRead = 0;
@@ -284,24 +288,40 @@ class Video extends FlxSprite {
 		args = args.concat(['-i', filePath, '-an', '-sn', '-dn']);
 
 		if (videoWidth != sourceWidth || videoHeight != sourceHeight) {
-			var filter:String = letterbox
-				? 'scale=$videoWidth:$videoHeight:force_original_aspect_ratio=decrease:flags=$scaleFlags,pad=$videoWidth:$videoHeight:(ow-iw)/2:(oh-ih)/2:black'
-				: 'scale=$videoWidth:$videoHeight:flags=$scaleFlags';
+			var filter:String = letterbox ? 'scale=$videoWidth:$videoHeight:force_original_aspect_ratio=decrease:flags=$scaleFlags,pad=$videoWidth:$videoHeight:(ow-iw)/2:(oh-ih)/2:black' : 'scale=$videoWidth:$videoHeight:flags=$scaleFlags';
 
 			args = args.concat(['-vf', filter]);
 		}
 
 		args = args.concat(['-sws_flags', scaleFlags, '-f', 'rawvideo', '-pix_fmt', pixFormat, '-']);
 
-		var proc:Process = new Process(ffmpegPath, args);
-		process = proc;
-
 		var queue:Deque<Bytes> = readyFrames;
 		var free:Deque<Bytes> = freeFrames;
 		var size:Int = frameSize;
 		var amount:Int = bufferAmount;
+		var path:String = ffmpegPath;
 
 		Thread.create(() -> {
+			var proc:Process = null;
+			try {
+				proc = new Process(path, args);
+			} catch (e) {}
+
+			if (proc == null) {
+				if (id == sessionId)
+					ended = true;
+				return;
+			}
+
+			lock.acquire();
+			if (id != sessionId) {
+				lock.release();
+				closeProcess(proc);
+				return;
+			}
+			process = proc;
+			lock.release();
+
 			var allocated:Int = 0;
 
 			try {
@@ -320,6 +340,10 @@ class Video extends FlxSprite {
 						break;
 
 					proc.stdout.readFullBytes(buf, 0, size);
+
+					if (id != sessionId)
+						break;
+
 					queue.add(buf);
 					framesRead++;
 				}
@@ -331,29 +355,42 @@ class Video extends FlxSprite {
 	}
 
 	function killProcess() {
-		if (process == null)
+		if (!running)
 			return;
 
+		running = false;
+
+		lock.acquire();
 		sessionId++;
 		stopReading = true;
+		var p:Process = process;
+		process = null;
+		lock.release();
 
 		freeFrames.add(Bytes.alloc(0));
 
-		try {
-			process.kill();
-			process.close();
-		} catch (e) {}
+		if (p != null)
+			Thread.create(() -> closeProcess(p));
+	}
 
-		process = null;
+	static function closeProcess(p:Process) {
+		try {
+			p.kill();
+			p.close();
+		} catch (e) {}
 	}
 
 	function getInfo(path:String):VideoInfo {
 		try {
 			var p:Process = new Process(ffprobePath, [
-				'-v', 'error',
-				'-select_streams', 'v:0',
-				'-show_entries', 'stream=width,height,r_frame_rate:format=duration',
-				'-of', 'csv=p=0',
+				'-v',
+				'error',
+				'-select_streams',
+				'v:0',
+				'-show_entries',
+				'stream=width,height,r_frame_rate:format=duration',
+				'-of',
+				'csv=p=0',
 				path
 			]);
 			var output:String = StringTools.trim(p.stdout.readAll().toString());
