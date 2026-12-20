@@ -35,6 +35,7 @@ class Video extends FlxSprite {
 	public var playing:Bool = false;
 	public var paused:Bool = false;
 	public var fps:Float = 30;
+	public var playbackRate(default, set):Float = 1;
 
 	public var fileFound(default, null):Bool = false;
 	public var ready(get, never):Bool;
@@ -176,7 +177,7 @@ class Video extends FlxSprite {
 		if (!playing || paused)
 			return;
 
-		timer += elapsed;
+		timer += elapsed * playbackRate;
 		var newest:Bytes = null;
 
 		while (timer >= frameTime) {
@@ -394,6 +395,9 @@ class Video extends FlxSprite {
 
 	function get_progress():Float
 		return length > 0 ? time / length : 0;
+
+	function set_playbackRate(value:Float):Float
+		return playbackRate = Math.max(0, value);
 
 	override function destroy() {
 		killProcess();
