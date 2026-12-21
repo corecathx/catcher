@@ -114,7 +114,8 @@ class SongSelectState extends FlxState {
 		selected.setSelected(true);
 		lastSelectedSong = song.chart.name;
 
-		FlxG.sound.playMusic(song.audioPath);
+		var songId = song.path.split('/')[1];
+		FlxG.sound.playMusic(Assets.song(songId));
 
 		preview.visible = true;
 		preview.loadSong(song);
