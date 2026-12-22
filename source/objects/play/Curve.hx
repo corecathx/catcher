@@ -6,7 +6,7 @@ import flixel.tweens.FlxEase;
 import flixel.util.FlxColor;
 
 class Curve extends FlxStrip {
-	public var samples:Int = 100;
+	public var samples:Int = 16;
 	public var ease:Float->Float = FlxEase.linear;
 
 	var fullVertices:Array<Float> = [];
