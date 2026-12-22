@@ -35,6 +35,7 @@ class Note extends FlxSprite {
     public var holdDone:Bool = false;
     public var clipY:Float = Math.POSITIVE_INFINITY;
 
+	var scrollSpeed:Float;
     var points:Array<FlxSprite> = [];
     var curves:Array<Curve> = [];
 
@@ -43,9 +44,10 @@ class Note extends FlxSprite {
         return lane * laneWidth + (laneWidth - Constants.STRUM_WIDTH) / 2;
     }
 
-    public function new(data:NoteData) {
+	public function new(data:NoteData, scrollSpeed:Float = 1) {
         super();
         this.data = data;
+		this.scrollSpeed = scrollSpeed;
 
         makeGraphic(Constants.STRUM_WIDTH, Constants.NOTE_HEIGHT);
 
@@ -56,6 +58,9 @@ class Note extends FlxSprite {
     public function hasHolds():Bool
         return data.holds != null && data.holds.length > 0;
 
+	inline function timeToY(time:Float):Float
+		return time * Constants.PIXEL_PER_MS * scrollSpeed;
+
     function makeHolds() {
         x = laneX(data.lane);
         y = 0;
@@ -63,7 +68,7 @@ class Note extends FlxSprite {
         var last:FlxSprite = this;
 
         for (hold in data.holds) {
-            var point:FlxSprite = new FlxSprite(laneX(hold.lane), -hold.time * Constants.PIXEL_PER_MS);
+			var point:FlxSprite = new FlxSprite(laneX(hold.lane), -timeToY(hold.time));
             point.makeGraphic(Constants.STRUM_WIDTH, Constants.NOTE_HEIGHT);
             points.push(point);
 
@@ -74,14 +79,14 @@ class Note extends FlxSprite {
             last = point;
         }
 
-        tailHeight = data.holds[data.holds.length - 1].time * Constants.PIXEL_PER_MS;
+		tailHeight = timeToY(data.holds[data.holds.length - 1].time);
     }
 
     override public function draw() {
         for (i in 0...points.length) {
             curves[i].y = y;
             curves[i].clip(clipY);
-            points[i].y = y - data.holds[i].time * Constants.PIXEL_PER_MS;
+			points[i].y = y - timeToY(data.holds[i].time);
         }
 
         for (curve in curves) {

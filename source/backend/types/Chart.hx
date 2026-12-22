@@ -15,6 +15,7 @@ class Chart {
 	public var displayName:String;
 	public var metadata:ChartMetadata;
 
+	public var offset:Float = 0;
 	public var bpm:Float;
 	public var scrollSpeed:Float;
 	public var notes:Array<NoteData>;
@@ -27,6 +28,7 @@ class Chart {
 				artist: '',
 				charter: ''
 			},
+			offset: 0,
 			bpm: 120,
 			scrollSpeed: 1,
 			notes: []
@@ -52,6 +54,7 @@ class Chart {
 				artist: parsed?.metadata?.artist ?? "Unknown Artist",
 				charter: parsed?.metadata?.charter ?? "Unknown Charter"
 			},
+			offset: parsed?.offset ?? 0,
 			bpm: parsed?.bpm ?? 120,
 			scrollSpeed: parsed?.scrollSpeed ?? 1,
 			notes: [

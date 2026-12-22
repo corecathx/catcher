@@ -26,11 +26,14 @@ import objects.play.Note;
 import objects.play.Strum;
 import openfl.Lib;
 import openfl.media.Sound;
+import substates.GameOverSubstate;
 import substates.PauseSubState;
 
 class PlayState extends FlxState {
 	var strum:Strum;
 	var notes:NoteGroup;
+
+	var strumline:FlxSprite;
 
 	var noteQueue:Array<NoteData> = [];
 
@@ -41,12 +44,12 @@ class PlayState extends FlxState {
 
 	var score:Int = 0;
 	var totalNotes:Int = 0;
+	var perfectScore(get, never):Int;
+	var accuracy(get, never):Float;
 
-	var health(default, set):Float = 0;
+	var health(default, set):Float = 0.5;
 
-	function set_health(v:Float):Float {
-		return health = FlxMath.bound(v, 0, maxHealth);
-	}
+	var playbackRate(default, set):Float = 1;
 
 	var maxHealth:Float = 1;
 
@@ -60,13 +63,16 @@ class PlayState extends FlxState {
 
 	var background:FlxSprite;
 	var video:Video;
+	var vignette:FlxSprite;
 
 	var hitSound:Sound;
 	var spawnWindow:Float = 0;
 
+	var started:Bool = false;
 	var playing:Bool = false;
 	var countdown:Bool = false;
 	var paused:Bool = false;
+	var dead:Bool = false;
 
 	public function new(songId:String = "", ?chart:Chart) {
 		super();
@@ -128,7 +134,7 @@ class PlayState extends FlxState {
 			add(video);
 		}
 
-		var strumline:FlxSprite = new FlxSprite(0, 0).makeGraphic(FlxG.width, 1);
+		strumline = new FlxSprite(0, 0).makeGraphic(FlxG.width, 1);
 		strumline.alpha = 0.5;
 
 		strum = new Strum();
@@ -169,15 +175,15 @@ class PlayState extends FlxState {
 		infoText.screenCenter(X);
 		add(infoText);
 
+		vignette = new FlxSprite().loadGraphic(Assets.image('gameplay/vignette'));
+		vignette.setGraphicSize(FlxG.width, FlxG.height);
+		vignette.screenCenter();
+		vignette.alpha = 0;
+		add(vignette);
+
 		FlxTimer.wait(1, () -> {
 			startCountdown(true);
 		});
-
-		// Conductor.instance.onBeatTick.add((beats:Int) -> {
-		// 	FlxTween.cancelTweensOf(FlxG.camera);
-		// 	FlxG.camera.zoom += 0.04;
-		// 	FlxTween.tween(FlxG.camera, {zoom: 1}, Conductor.instance.crochet / 1000, { ease: FlxEase.expoOut });
-		// });
 
 		health = maxHealth;
 	}
@@ -238,8 +244,13 @@ class PlayState extends FlxState {
 		playing = true;
 
 		background.visible = video == null;
+		if (!started) {
+			started = true;
+			FlxG.sound.music.play(true, chart.offset);
+			video?.seek(chart.offset);
+		} else
+			FlxG.sound.music.play();
 		video?.play();
-		FlxG.sound.music.play();
 	}
 
 	function pauseGame() {
@@ -259,7 +270,51 @@ class PlayState extends FlxState {
 	function resyncGame() {
 		trace('resyncing gameplay..');
 		video?.seek(FlxG.sound.music.time);
-		Conductor.instance.time = FlxG.sound.music.time;
+		Conductor.instance.time = FlxG.sound.music.time - chart.offset;
+	}
+
+	function gameOver() {
+		if (dead)
+			return;
+
+		dead = true;
+		playing = false;
+		countdown = false;
+
+		FlxG.camera.shake(0.06, 0.1);
+		vignette.alpha = 0.8;
+
+		FlxTween.tween(this, {playbackRate: 0}, 3, {
+			onComplete: _ -> {
+				FlxG.sound.music.pause();
+				video?.pause();
+			}
+		});
+
+		FlxTween.tween(FlxG.camera, {zoom: 0.8}, 3, {
+			ease: FlxEase.cubeOut
+		});
+
+		FlxTween.tween(vignette, {alpha: 0}, 3);
+
+		var targets:Array<FlxSprite> = [strumline, strum, timeBar, healthBar, songText, ratingText, comboText, infoText];
+		for (note in notes.members)
+			if (note != null)
+				targets.push(note);
+
+		for (i in 0...targets.length) {
+			var sprite:FlxSprite = targets[i];
+			sprite.moves = true;
+			sprite.velocity.set(FlxG.random.float(-150, 150), FlxG.random.float(-450, -200));
+			sprite.acceleration.y = 900;
+			sprite.angularVelocity = FlxG.random.float(-180, 180);
+		}
+
+		FlxTimer.wait(3, () -> {
+			trace('open gameover state');
+			openSubState(new GameOverSubstate(score, accuracy, FlxG.sound.music.time / FlxG.sound.music.length, FlxG.sound.music.time,
+				() -> FlxG.switchState(() -> new PlayState(songId)), () -> FlxG.switchState(() -> new SongSelectState())));
+		});
 	}
 
 	override function closeSubState() {
@@ -268,8 +323,15 @@ class PlayState extends FlxState {
 	}
 
 	var currentNoteQueueIndex:Int = 0;
+
 	override public function update(elapsed:Float) {
 		super.update(elapsed);
+
+		if (dead)
+			return;
+
+		var danger:Float = health < 0.3 ? 1 - (health / 0.3) : 0;
+		vignette.alpha = FlxMath.lerp(vignette.alpha, danger * 0.6, elapsed * 6);
 
 		if (FlxG.keys.justPressed.SEVEN) {
 			playing = false;
@@ -282,10 +344,12 @@ class PlayState extends FlxState {
 		}
 
 		if ((playing || countdown) && !paused)
-			Main.conductor.time += elapsed * 1000;
+			Main.conductor.time += (elapsed * 1000) * playbackRate;
 
-		if (!paused && playing && Math.abs(Conductor.instance.time - FlxG.sound.music.time) > Constants.CONDUCTOR_RESYNC_THRESHOLD) {
-			Conductor.instance.time = FlxG.sound.music.time;
+		if (!paused
+			&& playing
+			&& Math.abs(Conductor.instance.time - (FlxG.sound.music.time - chart.offset)) > Constants.CONDUCTOR_RESYNC_THRESHOLD) {
+			Conductor.instance.time = FlxG.sound.music.time - chart.offset;
 			trace("playback out of sync, syncing");
 		}
 
@@ -304,7 +368,7 @@ class PlayState extends FlxState {
 			if (timeDiff > spawnWindow)
 				break;
 
-			var note:Note = new Note(noteData);
+			var note:Note = new Note(noteData, chart.scrollSpeed);
 			note.x = Note.laneX(noteData.lane);
 			note.y = -note.height;
 			notes.add(note);
@@ -393,8 +457,7 @@ class PlayState extends FlxState {
 		ratingText.color = Judgement.getColor(judgment);
 		ratingText.screenCenter(X);
 
-		var perfectScore:Int = Judgement.getScore(Perfect) * totalNotes;
-		infoText.text = score + " - " + FlxMath.roundDecimal(FlxMath.bound((score / perfectScore) * 100, 0, 100), 1) + "%";
+		infoText.text = score + " - " + FlxMath.roundDecimal(accuracy, 1) + "%";
 		infoText.screenCenter(X);
 
 		if (note.hasHolds())
@@ -434,8 +497,7 @@ class PlayState extends FlxState {
 		ratingText.screenCenter(X);
 		FlxTween.shake(ratingText, 0.12, 0.1, XY);
 
-		var perfectScore:Int = Judgement.getScore(Perfect) * totalNotes;
-		infoText.text = score + " - " + FlxMath.roundDecimal(FlxMath.bound((score / perfectScore) * 100, 0, 100), 1) + "%";
+		infoText.text = score + " - " + FlxMath.roundDecimal(accuracy, 1) + "%";
 		infoText.screenCenter(X);
 
 		note.miss();
@@ -451,5 +513,24 @@ class PlayState extends FlxState {
 		}, 0.2, {
 			ease: FlxEase.circOut
 		});
+	}
+	function set_health(v:Float):Float {
+		if (v <= 0)
+			gameOver();
+		return health = FlxMath.bound(v, 0, maxHealth);
+	}
+
+	function set_playbackRate(v:Float):Float {
+		if (video != null)
+			video.playbackRate = v;
+		return playbackRate = FlxG.sound.music.pitch = Math.max(0, v);
+	}
+
+	function get_perfectScore():Int {
+		return Judgement.getScore(Perfect) * totalNotes;
+	}
+
+	function get_accuracy():Float {
+		return FlxMath.bound((score / perfectScore) * 100, 0, 100);
 	}
 }

@@ -54,6 +54,8 @@ class ChartingState extends FlxState {
 	var nameInput:FlxInputText;
 	var titleInput:FlxInputText;
 	var bpmInput:FlxInputText;
+	var scrollInput:FlxInputText;
+	var offsetInput:FlxInputText;
 	var playButton:FlxUIButton;
 	var snapButton:FlxUIButton;
 	var metronomeButton:FlxUIButton;
@@ -69,6 +71,7 @@ class ChartingState extends FlxState {
 	var gridSteps:Int = Constants.CHARTING_MIN_STEPS;
 	var waveBottom:Int = -1;
 	var lastBpm:Float = 0;
+	var lastOffset:Float = 0;
 
 	var zoom:Float = 4;
 	var snapIndex:Int = 0;
@@ -79,6 +82,11 @@ class ChartingState extends FlxState {
 
 	var hoverLane:Int = -1;
 	var hoverStep:Int = -1;
+
+	var scrubbing:Bool = false;
+	var scrubWasPlaying:Bool = false;
+	var scrubStartY:Float = 0;
+	var scrubStartTime:Float = 0;
 
 	var selected:Array<NoteData> = [];
 	var selectedHold:HoldPoint;
@@ -137,6 +145,7 @@ class ChartingState extends FlxState {
 			chart = Chart.create();
 
 		lastBpm = chart.bpm;
+		lastOffset = chart.offset;
 		Conductor.instance.time = 0;
 		Conductor.instance.updateBPM(chart.bpm);
 
@@ -221,19 +230,20 @@ class ChartingState extends FlxState {
 		return button;
 	}
 
-	function makeStepper(x:Float, y:Float, width:Int, value:Int, onChange:Int->Void):{layout:UIRow, input:FlxInputText} {
+	function makeStepper(x:Float, y:Float, width:Int, value:Float, amount:Float, onChange:Float->Void):{layout:UIRow, input:FlxInputText} {
 		var layout:UIRow = new UIRow(x, y, 0);
 
 		var input:FlxInputText = makeInput(0, 0, width - 40, Std.string(value), (text:String) -> {
-			var parsed:Null<Int> = Std.parseInt(text);
-			if (parsed != null && parsed > 0)
+			var parsed:Float = Std.parseFloat(text);
+			if (!Math.isNaN(parsed) && parsed > 0)
 				onChange(parsed);
 		});
-		input.filterMode = NUMERIC;
+		function step(direction:Int) {
+			var current:Float = Std.parseFloat(input.text);
+			if (Math.isNaN(current))
+				current = value;
 
-		function step(amount:Int) {
-			var current:Int = Std.parseInt(input.text) ?? value;
-			current = Std.int(Math.max(1, current + amount));
+			current = Math.max(amount, Math.round((current + direction * amount) * 100) / 100);
 			input.text = Std.string(current);
 			onChange(current);
 		}
@@ -271,12 +281,28 @@ class ChartingState extends FlxState {
 		nameInput = makeInput(0, 0, 180, chart.name, (v:String) -> chart.name = v);
 		titleInput = makeInput(0, 0, 180, chart.displayName, (v:String) -> chart.displayName = v);
 
-		var bpmStepper = makeStepper(0, 0, 100, Std.int(chart.bpm), (v:Int) -> chart.bpm = v);
+		var bpmStepper = makeStepper(0, 0, 88, chart.bpm, 1, (v:Float) -> chart.bpm = v);
 		bpmInput = bpmStepper.input;
+
+		var scrollStepper = makeStepper(0, 0, 88, chart.scrollSpeed, 0.1, (v:Float) -> chart.scrollSpeed = v);
+		scrollInput = scrollStepper.input;
 
 		var bpmCol:UIColumn = new UIColumn(0, 0, 4);
 		bpmCol.add(makeLabel(0, 0, "BPM"));
 		bpmCol.add(bpmStepper.layout);
+
+		var scrollCol:UIColumn = new UIColumn(0, 0, 4);
+		scrollCol.add(makeLabel(0, 0, "Scroll speed"));
+		scrollCol.add(scrollStepper.layout);
+
+		var tempoRow:UIRow = new UIRow(0, 0, 4);
+		tempoRow.add(bpmCol);
+		tempoRow.add(scrollCol);
+
+		offsetInput = makeInput(0, 0, 180, Std.string(chart.offset), (v:String) -> {
+			var parsed:Float = Std.parseFloat(v);
+			chart.offset = Math.isNaN(parsed) ? 0 : Math.max(0, parsed);
+		});
 
 		var songButtons:UIRow = new UIRow(0, 0, 4);
 		songButtons.add(makeButton(0, 0, 88, "Save", saveChart));
@@ -286,7 +312,10 @@ class ChartingState extends FlxState {
 		songLayout.add(nameInput);
 		songLayout.add(makeLabel(0, 0, "Display Name"));
 		songLayout.add(titleInput);
-		songLayout.add(bpmCol);
+		songLayout.add(tempoRow);
+		songLayout.add(makeLabel(0, 0, "Audio offset (ms)"));
+		songLayout.add(offsetInput);
+		songLayout.add(makeButton(0, 0, 180, "Set offset here", setOffsetHere));
 		songLayout.add(songButtons);
 		songLayout.add(makeButton(0, 0, 180, "Reload audio", reloadAudio));
 
@@ -354,6 +383,7 @@ class ChartingState extends FlxState {
 			+ "Ctrl+Click  select note\n"
 			+ "Drag  move hold point\n"
 			+ "Right click  remove hold point\n"
+			+ "Middle drag  scrub\n"
 			+ "1-8  place note at playhead\n"
 			+ "Ctrl+Z / Ctrl+Y  undo / redo\n"
 			+ "Wheel  scroll 4 steps\n"
@@ -436,6 +466,7 @@ class ChartingState extends FlxState {
 		updatePlayback();
 		handleKeys();
 		handleWheel();
+		updateScrub();
 
 		updateStrum();
 		updateLines();
@@ -445,12 +476,26 @@ class ChartingState extends FlxState {
 	}
 
 	function checkBpm() {
-		if (chart.bpm == lastBpm)
+		if (chart.bpm == lastBpm && chart.offset == lastOffset)
 			return;
 
+		var offsetChanged:Bool = chart.offset != lastOffset;
+
 		lastBpm = chart.bpm;
+		lastOffset = chart.offset;
 		Conductor.instance.updateBPM(chart.bpm);
 		layout();
+		if (offsetChanged)
+			seekStep(curStep());
+	}
+
+	function setOffsetHere() {
+		var music = FlxG.sound.music;
+		if (music == null)
+			return;
+
+		chart.offset = Math.round(music.time);
+		offsetInput.text = Std.string(chart.offset);
 	}
 
 	function updatePlayback() {
@@ -465,7 +510,7 @@ class ChartingState extends FlxState {
 			return;
 		}
 
-		Conductor.instance.time = music.time;
+		Conductor.instance.time = music.time - chart.offset;
 		updateHitsounds();
 	}
 
@@ -527,6 +572,31 @@ class ChartingState extends FlxState {
 			seekStep(curStep() + FlxG.mouse.wheel * 4);
 	}
 
+	function updateScrub() {
+		if (FlxG.mouse.justPressedMiddle) {
+			scrubbing = true;
+			scrubWasPlaying = playing;
+			scrubStartY = FlxG.mouse.viewY;
+			scrubStartTime = Conductor.instance.time;
+
+			if (playing)
+				togglePlay();
+		}
+
+		if (!scrubbing)
+			return;
+
+		if (FlxG.mouse.justReleasedMiddle) {
+			scrubbing = false;
+
+			if (scrubWasPlaying)
+				togglePlay();
+			return;
+		}
+
+		seekTime(scrubStartTime + (FlxG.mouse.viewY - scrubStartY) / spacing() * Conductor.instance.stepCrochet);
+	}
+
 	function updateStatus(elapsed:Float) {
 		status.text = ''
 			+ "-- song info --\n"
@@ -536,7 +606,7 @@ class ChartingState extends FlxState {
 			+ 'charter: ${chart.metadata.charter}\n'
 			+ 'bpm: ${chart.bpm}\n\n'
 			+ '-- editor --\n'
-			+ '${Utils.formatTime(Conductor.instance.time)} / ${Utils.formatTime(FlxG.sound.music.length)}\n'
+			+ '${Utils.formatTime(Conductor.instance.time)} / ${Utils.formatTime(FlxG.sound.music.length - chart.offset)}\n'
 			+ 'beat ${Conductor.instance.beats} | step ${Conductor.instance.steps}\n'
 			+ '';
 		status.setPosition(FlxG.width - Constants.CHARTING_MENU_X - status.width, Constants.CHARTING_MENU_Y);
@@ -552,7 +622,7 @@ class ChartingState extends FlxState {
 		var steps:Int = Constants.CHARTING_MIN_STEPS;
 
 		if (FlxG.sound.music != null)
-			steps = Math.ceil(FlxG.sound.music.length / Conductor.instance.stepCrochet);
+			steps = Math.ceil((FlxG.sound.music.length - chart.offset) / Conductor.instance.stepCrochet);
 
 		// notes can go past the audio
 		for (note in chart.notes) {
@@ -624,7 +694,7 @@ class ChartingState extends FlxState {
 
 		waveBottom = bottom;
 
-		waveform.waveformTime = bottom * Conductor.instance.stepCrochet;
+		waveform.waveformTime = bottom * Conductor.instance.stepCrochet + chart.offset;
 		waveform.waveformDuration = windowHeight / spacing() * Conductor.instance.stepCrochet;
 		waveform.y = stepToY(bottom) - windowHeight;
 		waveform.generateWaveformBitmap();
@@ -637,6 +707,9 @@ class ChartingState extends FlxState {
 		hoverStep = Math.round((gridBottom() - mouse.y) / spacing() / snap()) * snap();
 
 		mouse.put();
+
+		if (scrubbing)
+			return;
 
 		var onGrid:Bool = hoverLane >= 0 && hoverLane < laneCount && hoverStep >= 0 && hoverStep <= gridSteps;
 
@@ -985,15 +1058,18 @@ class ChartingState extends FlxState {
 		restore(redoStack.pop());
 	}
 
-	function seekStep(step:Int) {
-		var time:Float = FlxMath.bound(step * Conductor.instance.stepCrochet, 0, gridSteps * Conductor.instance.stepCrochet);
+	function seekStep(step:Int)
+		seekTime(step * Conductor.instance.stepCrochet);
+
+	function seekTime(time:Float) {
+		time = FlxMath.bound(time, 0, gridSteps * Conductor.instance.stepCrochet);
 		var music = FlxG.sound.music;
 
 		Conductor.instance.time = time;
 
 		if (music != null) {
 			music.pause();
-			music.time = Math.min(time, music.length);
+			music.time = Math.min(time + chart.offset, music.length);
 
 			if (playing)
 				music.play();
@@ -1049,6 +1125,7 @@ class ChartingState extends FlxState {
 				artist: raw?.metadata?.artist ?? "",
 				charter: raw?.metadata?.charter ?? ""
 			},
+			offset: raw?.offset ?? 0,
 			bpm: raw?.bpm ?? 120,
 			scrollSpeed: raw?.scrollSpeed ?? 1,
 			notes: [for (note in (raw?.notes ?? [])) loadNote(note)]
@@ -1063,8 +1140,11 @@ class ChartingState extends FlxState {
 		nameInput.text = chart.name;
 		titleInput.text = chart.displayName;
 		bpmInput.text = Std.string(chart.bpm);
+		offsetInput.text = Std.string(chart.offset);
+		scrollInput.text = Std.string(chart.scrollSpeed);
 
 		lastBpm = chart.bpm;
+		lastOffset = chart.offset;
 		Conductor.instance.updateBPM(chart.bpm);
 
 		reloadAudio();

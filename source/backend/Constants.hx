@@ -18,8 +18,8 @@ class Constants {
     public static final JUDGEMENT_BAD:Float = 0.55;
     public static final JUDGEMENT_EW:Float = 0.8;
 
-    public static final PIXEL_PER_MS:Float = 0.7;
-    public static final NOTE_SPAWN_WINDOW:Float = 2000;
+	public static final PIXEL_PER_MS:Float = 0.2;
+	public static final NOTE_SPAWN_WINDOW:Float = 5000;
 
     public static final CONDUCTOR_RESYNC_THRESHOLD:Float = 80;
 
@@ -36,7 +36,7 @@ class Constants {
     public static final CHARTING_MENU_X:Int = 20;
     public static final CHARTING_MENU_Y:Int = 20;
     public static final CHARTING_MENU_WIDTH:Int = 200;
-    public static final CHARTING_MENU_HEIGHT:Int = 210;
+	public static final CHARTING_MENU_HEIGHT:Int = 300;
     public static final CHARTING_PANEL_RIGHT:Int = 220;
 
     public static final CHARTING_LINE_COLORS:Array<Int> = [0xFF333333, 0xFF555555, 0xFF888888];
