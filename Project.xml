@@ -4,10 +4,10 @@
 
 	<!-- _________________________ Application Settings _________________________ -->
 
-	<app title="catcher" file="catcher" main="Main" version="0.2.1" company="corecathx" />
+	<app title="catcher" file="catcher" main="Main" version="0.2.2" company="corecathx" />
 
 	<!--The flixel preloader is not accurate in Chrome. You can use it regularly if you embed the swf into a html file
-		or you can set the actual size of your file manually at "FlxPreloaderBase-onUpdate-bytesTotal"-->
+		or you can set the actual size of your file manually at "FlxPreaddloaderBase-onUpdate-bytesTotal"-->
 	<app preloader="flixel.system.FlxPreloader" />
 
 	<!--Minimum without FLX_NO_GAMEPAD: 11.8, without FLX_NO_NATIVE_CURSOR: 11.2-->
